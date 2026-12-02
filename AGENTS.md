@@ -5,3 +5,7 @@
   `uv run -m lints`.
 - Before finishing a change, all of these must pass: `uv run -m lints`,
   `pre-commit run --all-files`, `hemtt check`.
+
+## Docs
+
+- Arma 3 SQF reference: https://wiki.arma3.io/llms.txt
