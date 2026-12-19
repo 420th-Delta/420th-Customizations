@@ -15,8 +15,7 @@
 
 ## SQF/CPP Style Guide
 
-Some guidelines can be automatically tested with
-[pre-commit](https://pre-commit.com/).
+Some guidelines can be automatically tested with [prek](https://prek.j178.dev/).
 
 - All indentation should use 4 spaces
 - Lines should not contain any trailing whitespace except a newline
