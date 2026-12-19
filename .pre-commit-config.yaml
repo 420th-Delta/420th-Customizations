@@ -21,5 +21,5 @@ repos:
         name: addon lints
         entry: python -m lints
         language: python
-        files: ^(addons/|lints/|\.hemtt/project\.toml)
+        files: ^addons/|^lints/|^\.hemtt/project\.toml$
         pass_filenames: false
