@@ -1,3 +1,5 @@
+"""Lint addon metadata and config files."""
+
 import argparse
 import ast
 import logging
@@ -9,7 +11,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Self
+from typing import TYPE_CHECKING, ClassVar, Self, override
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator
@@ -22,6 +24,10 @@ log = logging.getLogger(__name__)
 
 
 def main() -> str | None:
+    """Run the linters and report findings.
+
+    :returns: Summary message if any findings were reported, otherwise ``None``.
+    """
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -56,11 +62,18 @@ def main() -> str | None:
 
 @dataclass(frozen=True, kw_only=True)
 class Project:
+    """Project metadata loaded from ``.hemtt/project.toml``."""
+
     prefix: str
     mainprefix: str
 
     @classmethod
     def load(cls, path: Path) -> Self:
+        """Load project metadata from a TOML file.
+
+        :param path: Path to ``project.toml``.
+        :returns: The loaded project metadata.
+        """
         with path.open("rb") as f:
             data = tomllib.load(f)
 
@@ -69,33 +82,50 @@ class Project:
 
 @dataclass(frozen=True, kw_only=True)
 class Addon:
+    """Addon directory and its metadata files."""
+
     path: Path
 
     @property
     def name(self) -> str:
+        """Return the addon directory name."""
         return self.path.name
 
     @property
     def pboprefix_path(self) -> Path:
+        """Return the path to the addon's ``$PBOPREFIX$`` file."""
         return self.path / "$PBOPREFIX$"
 
     @property
     def config_path(self) -> Path:
+        """Return the path to the addon's ``config.cpp`` file."""
         return self.path / "config.cpp"
 
     @cached_property
     def pboprefix(self) -> str:
+        """Return the contents of the addon's ``$PBOPREFIX$`` file."""
         return self.pboprefix_path.read_text("utf-8")
 
     @cached_property
     def config(self) -> str:
+        """Return the cached contents of the addon's ``config.cpp`` file."""
         return self.read_fresh_config()
 
     def read_fresh_config(self) -> str:
+        """Read the addon's ``config.cpp`` file from disk.
+
+        :returns: The current contents of ``config.cpp``.
+        """
         return self.config_path.read_text("utf-8")
 
     @classmethod
     def load(cls, path: Path) -> Self:
+        """Load an addon and verify its required files exist.
+
+        :param path: Path to the addon directory.
+        :returns: The loaded addon.
+        :raises FileNotFoundError: If a mandatory file is missing.
+        """
         addon = cls(path=path)
         # Side effects: read mandatory files to ensure they exist
         _ = addon.pboprefix
@@ -105,11 +135,20 @@ class Addon:
 
 @dataclass(frozen=True, kw_only=True)
 class Context:
+    """Linting context containing project metadata and addons."""
+
     project: Project
     addons: tuple[Addon, ...]
 
     @classmethod
     def load(cls, root: Path, *, ignore_invalid_addons: bool) -> Self:
+        """Load the project and addons from a repository root.
+
+        :param root: Repository root directory.
+        :param ignore_invalid_addons: Whether to skip addons with missing files.
+        :returns: The loaded linting context.
+        :raises FileNotFoundError: If an invalid addon is found and not ignored.
+        """
         project = Project.load(root / ".hemtt" / "project.toml")
 
         addons: list[Addon] = []
@@ -126,6 +165,8 @@ class Context:
 
 @dataclass(frozen=True, kw_only=True)
 class Finding:
+    """Single lint finding at a file or line."""
+
     path: Path
     lineno: int | None
     message: str
@@ -136,46 +177,84 @@ class Finding:
 
 
 class Rule(ABC):
+    """Base class for lint rules."""
+
     @property
     @abstractmethod
     def id(self) -> str:
+        """Return the rule identifier."""
         raise NotImplementedError
 
     @abstractmethod
     def can_fix(self) -> bool:
+        """Return whether the rule can automatically fix its findings.
+
+        :returns: ``True`` if the rule supports fixing, otherwise ``False``.
+        """
         raise NotImplementedError
 
     @abstractmethod
     def fix(self) -> None:
+        """Apply the rule's fix to the linted files."""
         raise NotImplementedError
 
     @abstractmethod
     def lint(self) -> Iterator[Finding]:
+        """Yield findings for the linted target.
+
+        :returns: An iterator over lint findings.
+        """
         raise NotImplementedError
 
 
 @dataclass(kw_only=True)
 class AddonRule(Rule, ABC):
+    """Base class for rules that operate on a single addon."""
+
     ctx: Context
     addon: Addon
 
 
 @dataclass(kw_only=True)
 class ProjectRule(Rule, ABC):
+    """Base class for rules that operate on the whole project."""
+
     ctx: Context
 
 
+class FixNotIdentifiedError(RuntimeError):
+    """Raised when a fix is attempted before a lint identifies one."""
+
+    def __init__(self) -> None:
+        """Initialize with a fixed message."""
+        super().__init__("Fix not identified by lint")
+
+
+class PatchNameReplacementError(ValueError):
+    """Raised when replacing a CfgPatches patch name fails."""
+
+    def __init__(self) -> None:
+        """Initialize with a fixed message."""
+        super().__init__("Failed to replace CfgPatches patch name")
+
+
 class PboPrefixRule(AddonRule):
+    """Check that ``$PBOPREFIX$`` matches the expected addon prefix."""
+
     @property
+    @override
     def id(self) -> str:
         return "F001"
 
+    @override
     def can_fix(self) -> bool:
         return True
 
+    @override
     def fix(self) -> None:
         self.addon.pboprefix_path.write_text(self._expected_pboprefix() + "\n", "utf-8")
 
+    @override
     def lint(self) -> Iterator[Finding]:
         project = self.ctx.project
         addon = self.addon
@@ -198,6 +277,8 @@ class PboPrefixRule(AddonRule):
 
 @dataclass(kw_only=True)
 class CfgPatchesNameRule(AddonRule):
+    """Check that the CfgPatches class name matches the addon prefix and name."""
+
     _can_fix: bool = field(default=False, init=False, repr=False)
     _pattern: ClassVar[re.Pattern] = re.compile(
         r"^class\s+CfgPatches\s*{(?:\n *class\s+(\S+))?",
@@ -205,18 +286,22 @@ class CfgPatchesNameRule(AddonRule):
     )
 
     @property
+    @override
     def id(self) -> str:
         return "F002"
 
+    @override
     def can_fix(self) -> bool:
         return self._can_fix
 
+    @override
     def fix(self) -> None:
         if self._can_fix:
             self._replace_patch()
         else:
-            raise RuntimeError("Fix not identified by lint")
+            raise FixNotIdentifiedError
 
+    @override
     def lint(self) -> Iterator[Finding]:
         addon = self.addon
         m = self._pattern.search(addon.config)
@@ -248,7 +333,7 @@ class CfgPatchesNameRule(AddonRule):
         repl = f"class CfgPatches {{\n    class {expected}"
         content, n = self._pattern.subn(repl, config, 1)
         if n < 1:
-            raise ValueError("Failed to replace CfgPatches patch name")
+            raise PatchNameReplacementError
         self.addon.config_path.write_text(content, "utf-8")
 
 
@@ -258,21 +343,27 @@ def _lineno_from_content_match(content: str, m: re.Match) -> int:
 
 @dataclass(kw_only=True)
 class DecadeLoadorderRule(AddonRule):
+    """Check that ``requiredAddons[]`` includes the decade loadorder addon."""
+
     _can_fix: bool = field(default=False, init=False, repr=False)
 
     @property
+    @override
     def id(self) -> str:
         return "F003"
 
+    @override
     def can_fix(self) -> bool:
         return self._can_fix
 
+    @override
     def fix(self) -> None:
         if self._can_fix:
             self._add_decade_patch()
         else:
-            raise RuntimeError("Fix not identified by lint")
+            raise FixNotIdentifiedError
 
+    @override
     def lint(self) -> Iterator[Finding]:
         addon = self.addon
 
@@ -319,16 +410,22 @@ def _parse_required_addons(config: str) -> tuple[Collection[str], int]:
 
 
 class SkipWhenMissingRule(AddonRule):
+    """Check that ``skipWhenMissingDependencies`` matches external dependencies."""
+
     @property
+    @override
     def id(self) -> str:
         return "F004"
 
+    @override
     def can_fix(self) -> bool:
         return False
 
+    @override
     def fix(self) -> None:
         raise NotImplementedError
 
+    @override
     def lint(self) -> Iterator[Finding]:
         project = self.ctx.project
         addon = self.addon
@@ -366,16 +463,22 @@ class SkipWhenMissingRule(AddonRule):
 
 
 class MagazineWellPrefixRule(AddonRule):
+    """Check that magazine well names use the expected addon prefix."""
+
     @property
+    @override
     def id(self) -> str:
         return "F005"
 
+    @override
     def can_fix(self) -> bool:
         return False
 
+    @override
     def fix(self) -> None:
         raise NotImplementedError
 
+    @override
     def lint(self) -> Iterator[Finding]:
         project = self.ctx.project
         addon = self.addon
@@ -401,16 +504,22 @@ class MagazineWellPrefixRule(AddonRule):
 
 
 class RequiredVersionRule(ProjectRule):
+    """Check that all addons declare a consistent requiredVersion."""
+
     @property
+    @override
     def id(self) -> str:
         return "F006"
 
+    @override
     def can_fix(self) -> bool:
         return False
 
+    @override
     def fix(self) -> None:
         raise NotImplementedError
 
+    @override
     def lint(self) -> Iterator[Finding]:
         version_lines: list[tuple[Addon, str, int]] = []
         for addon in self.ctx.addons:
@@ -450,17 +559,23 @@ class RequiredVersionRule(ProjectRule):
 
 
 class NoTabsRule(AddonRule):
+    """Check that config files do not contain tab characters."""
+
     @property
+    @override
     def id(self) -> str:
         return "S001"
 
+    @override
     def can_fix(self) -> bool:
         return True
 
+    @override
     def fix(self) -> None:
         config = self.addon.read_fresh_config()
         self.addon.config_path.write_text(config.expandtabs(4), "utf-8")
 
+    @override
     def lint(self) -> Iterator[Finding]:
         addon = self.addon
         i = addon.config.find("\t")
@@ -470,13 +585,18 @@ class NoTabsRule(AddonRule):
 
 
 class IndentationRule(AddonRule):
+    """Check that indentation uses multiples of four spaces."""
+
     @property
+    @override
     def id(self) -> str:
         return "S002"
 
+    @override
     def can_fix(self) -> bool:
         return True
 
+    @override
     def fix(self) -> None:
         # Holy moly this is jank
         config = self.addon.read_fresh_config()
@@ -489,6 +609,7 @@ class IndentationRule(AddonRule):
         )
         self.addon.config_path.write_text(config, "utf-8")
 
+    @override
     def lint(self) -> Iterator[Finding]:
         addon = self.addon
         for m in re.finditer(r"^( +)", addon.config, re.MULTILINE):
@@ -502,18 +623,24 @@ class IndentationRule(AddonRule):
 
 
 class BracePlacementRule(AddonRule):
+    """Check that opening braces are on the same line as their construct."""
+
     @property
+    @override
     def id(self) -> str:
         return "S003"
 
+    @override
     def can_fix(self) -> bool:
         return True
 
+    @override
     def fix(self) -> None:
         config = self.addon.read_fresh_config()
         config = re.sub(r"(\S)\n\s*\{", lambda m: f"{m[1]} {{", config)
         self.addon.config_path.write_text(config, "utf-8")
 
+    @override
     def lint(self) -> Iterator[Finding]:
         addon = self.addon
         for m in re.finditer(r"^\s*\{", addon.config, re.MULTILINE):
@@ -523,18 +650,24 @@ class BracePlacementRule(AddonRule):
 
 
 class SingleLineCommentSpaceRule(AddonRule):
+    """Check that single-line comments have a leading space."""
+
     @property
+    @override
     def id(self) -> str:
         return "S004"
 
+    @override
     def can_fix(self) -> bool:
         return True
 
+    @override
     def fix(self) -> None:
         config = self.addon.read_fresh_config()
         config = re.sub(r"(?<!:)//(\S)", lambda m: f"// {m[1]}", config)
         self.addon.config_path.write_text(config, "utf-8")
 
+    @override
     def lint(self) -> Iterator[Finding]:
         addon = self.addon
         for m in re.finditer(r"(?<!:)//(\S+)", addon.config, re.MULTILINE):
@@ -544,16 +677,22 @@ class SingleLineCommentSpaceRule(AddonRule):
 
 
 class MaxLineLengthRule(AddonRule):
+    """Check that config lines do not exceed the maximum length."""
+
     @property
+    @override
     def id(self) -> str:
         return "S005"
 
+    @override
     def can_fix(self) -> bool:
         return False
 
+    @override
     def fix(self) -> None:
         raise NotImplementedError
 
+    @override
     def lint(self) -> Iterator[Finding]:
         addon = self.addon
         line_length = 125
@@ -583,15 +722,19 @@ PROJECT_RULES: list[type[ProjectRule]] = [
 
 @dataclass(frozen=True, kw_only=True)
 class LintResults:
+    """Aggregated findings and fix counts from a lint run."""
+
     rule_findings: tuple[tuple[Rule, list[Finding]], ...]
     fixed: int
 
     @cached_property
     def total(self) -> int:
+        """Return the total number of findings."""
         return sum(len(findings) for _, findings in self.rule_findings)
 
     @cached_property
     def fixable(self) -> int:
+        """Return the number of findings that can be fixed automatically."""
         return sum(rule.can_fix() for rule, findings in self.rule_findings for _ in findings)
 
 

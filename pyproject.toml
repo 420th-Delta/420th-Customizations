@@ -16,8 +16,8 @@ extend-select = [
     "DTZ",    # date timezones
     "E501",   # lines too long
     "E711",   # None equality
-    "PGH",    # blanket type ignores / noqa
     "PLC",    # top-level imports
+    "PGH",    # blanket type ignores / noqa
     "PT",     # pytest
     "PTH",    # pathlib
     "RET",    # return values
@@ -31,16 +31,15 @@ extend-select = [
     "TRY400", # log exceptions
 ]
 ignore = [
-    "ANN401",  # Any types
     "ARG",     # unused arguments
     "CPY",     # copyright
-    "D",       # docstrings
+    "D105",    # magic docstring
+    "D203",    # incorrect blank line before class
+    "D213",    # multi line summary second line
     "EM101",   # raw strings in exceptions
     "EM102",   # f-strings in exceptions
     "ERA001",  # commented code
-    "F403",    # star imports
     "FIX",     # fixme / todo comments
-    "N818",    # Error suffix
     "PLR0913", # too many arguments
     "PLR0917", # too many positional arguments
     "PLR2004", # magic value comparisons
@@ -49,7 +48,6 @@ ignore = [
     "TC",      # type-checking
     "TD002",   # todo authors
     "TD003",   # todo links
-    "TRY003",  # long messages outside of exception class
 ]
 
 [tool.ruff.lint.isort]
